@@ -1,0 +1,1189 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>QS273 SPM hub — 3D leakage field schematic · 20 kHz PWM</title>
+<style>
+  :root{ --fg:#dfe6f0; --dim:#7c8899; --acc:#ffcf4a; --line:#1d2736; }
+  *{ box-sizing:border-box; }
+  html,body{ margin:0; height:100%; background:#04060a; overflow:hidden;
+    font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; color:var(--fg);
+    -webkit-font-smoothing:antialiased; }
+  #app{ position:fixed; inset:0; }
+  #app canvas{ display:block; }
+
+  .panel{ position:fixed; background:linear-gradient(180deg, rgba(9,13,20,.94), rgba(9,13,20,.80));
+    border:1px solid var(--line); border-radius:10px; backdrop-filter:blur(7px);
+    font-size:11px; line-height:1.45; z-index:5; }
+
+  /* left column: the UI and the legend stack in ONE scroll container, so the
+     legend can never sit on top of the toggles on a short window. */
+  #left{ position:fixed; top:14px; left:14px; width:308px;
+    max-height:calc(100vh - 28px); overflow-y:auto; overflow-x:hidden;
+    display:flex; flex-direction:column; gap:10px; z-index:5;
+    scrollbar-width:thin; scrollbar-color:#2b3c55 transparent; }
+  #left .panel{ position:static; }
+  #left::-webkit-scrollbar{ width:7px; }
+  #left::-webkit-scrollbar-thumb{ background:#2b3c55; border-radius:4px; }
+  #left::-webkit-scrollbar-track{ background:transparent; }
+  #ui{ width:100%; padding:13px 15px 12px; }
+  #ui h1{ margin:0; font-size:12px; letter-spacing:.09em; color:var(--acc); font-weight:700; }
+  #ui .sub{ color:var(--dim); font-size:10px; letter-spacing:.05em; margin:2px 0 11px; }
+
+  .amps{ display:flex; align-items:baseline; gap:6px; margin-bottom:6px; }
+  .amps span{ font-size:30px; font-weight:700; line-height:1; color:#fff;
+    text-shadow:0 0 18px rgba(255,150,40,.55); }
+  .amps em{ font-style:normal; font-size:10px; color:var(--dim); letter-spacing:.08em; }
+
+  input[type=range]{ -webkit-appearance:none; appearance:none; width:100%; height:20px;
+    background:transparent; margin:0 0 10px; cursor:pointer; }
+  input[type=range]::-webkit-slider-runnable-track{ height:4px; border-radius:2px;
+    background:linear-gradient(90deg,#1c9cff,#8b5bff,#ff3f7f,#ffb02e); }
+  input[type=range]::-moz-range-track{ height:4px; border-radius:2px;
+    background:linear-gradient(90deg,#1c9cff,#8b5bff,#ff3f7f,#ffb02e); }
+  input[type=range]::-webkit-slider-thumb{ -webkit-appearance:none; width:14px; height:14px;
+    margin-top:-5px; border-radius:50%; background:#fff; border:2px solid #0a0e14;
+    box-shadow:0 0 10px rgba(255,255,255,.7); }
+  input[type=range]::-moz-range-thumb{ width:12px; height:12px; border-radius:50%;
+    background:#fff; border:2px solid #0a0e14; }
+
+  .row{ display:flex; justify-content:space-between; gap:8px; color:var(--dim); }
+  .row b{ color:#fff; font-weight:600; }
+  .bar{ height:5px; background:#141b26; border-radius:3px; overflow:hidden; margin:4px 0 10px; }
+  .bar > i{ display:block; height:100%; width:0%; border-radius:3px;
+    background:linear-gradient(90deg,#ffb52e,#fff0a0); transition:width .12s linear; }
+  .bar > i.hot{ background:linear-gradient(90deg,#2ee6ff,#a35bff,#ff3f7f); }
+
+  .sec{ margin:12px 0 6px; padding-top:9px; border-top:1px solid var(--line);
+    font-size:9px; letter-spacing:.14em; color:#7fd8ff; }
+
+  .num{ width:58px; background:#0e141d; border:1px solid var(--line); color:#fff;
+    font:inherit; font-size:11px; padding:1px 5px; border-radius:4px; text-align:right; }
+  .num:focus{ outline:1px solid #2b3c55; }
+
+  .rad{ font-size:10px; color:var(--dim); line-height:1.6; margin:0 0 2px; }
+  .rad div{ display:flex; gap:8px; }
+  .rad i{ display:inline-block; width:82px; flex:0 0 82px; font-style:normal; color:#7f93a8; }
+  .rad b{ color:#ffd07a; font-weight:600; }
+  .rad .gap{ color:#8fe6ff; }
+  .rad .cov{ color:#b8c6d6; }
+
+  .toggles{ display:flex; flex-wrap:wrap; gap:4px 12px; margin-top:11px;
+    padding-top:10px; border-top:1px solid var(--line); color:var(--dim); }
+  .toggles label{ display:flex; align-items:center; gap:5px; cursor:pointer; }
+  .toggles input{ accent-color:#ffb52e; margin:0; }
+
+  #legend{ width:100%; padding:11px 15px; color:var(--dim); font-size:10px; flex:0 0 auto; }
+  #legend .l{ display:flex; align-items:center; gap:8px; margin:3px 0; }
+  #legend .sw{ width:22px; height:3px; border-radius:2px; flex:0 0 auto; }
+
+  #notes{ bottom:14px; right:14px; width:320px; padding:11px 15px; color:var(--dim); font-size:10px;
+    max-height:calc(100vh - 28px); overflow-y:auto; }
+  #notes b{ color:#c9d3e0; font-weight:600; }
+  #notes ul{ margin:5px 0 0; padding-left:14px; }
+  #notes li{ margin:3px 0; }
+  #notes .hi{ color:#7fd8ff; }
+
+  #boot{ position:fixed; inset:0; display:flex; align-items:center; justify-content:center;
+    text-align:center; padding:40px; color:#8fa0b6; font-size:12px; letter-spacing:.06em;
+    background:#04060a; z-index:50; }
+  #boot.bad{ color:#ff6b7f; white-space:pre-wrap; font-size:12px; align-items:flex-start;
+    justify-content:flex-start; text-align:left; line-height:1.6; }
+
+  /* ================= mobile / portrait ================= */
+  html,body{ overscroll-behavior:none; -webkit-text-size-adjust:100%; }
+  #app canvas{ touch-action:none; }
+
+  /* the hamburger is the only chrome left in the normal view */
+  #burger{
+    position:fixed; z-index:30; margin:0; padding:0; cursor:pointer;
+    top:calc(12px + env(safe-area-inset-top));
+    right:calc(12px + env(safe-area-inset-right));
+    width:48px; height:48px; border-radius:13px;
+    display:flex; flex-direction:column; align-items:center; justify-content:center; gap:5px;
+    background:linear-gradient(180deg, rgba(9,13,20,.95), rgba(9,13,20,.80));
+    border:1px solid var(--line); backdrop-filter:blur(8px);
+    -webkit-tap-highlight-color:transparent; touch-action:manipulation; }
+  #burger i{ display:block; width:20px; height:2px; border-radius:2px; background:var(--acc);
+    transition:transform .22s ease, opacity .16s ease; }
+  body.nav #burger i:nth-child(1){ transform:translateY(7px) rotate(45deg); }
+  body.nav #burger i:nth-child(2){ opacity:0; }
+  body.nav #burger i:nth-child(3){ transform:translateY(-7px) rotate(-45deg); }
+
+  #scrim{ position:fixed; inset:0; z-index:20; background:rgba(2,4,8,.60);
+    opacity:0; pointer-events:none; transition:opacity .22s ease; }
+  body.nav #scrim{ opacity:1; pointer-events:auto; }
+
+  /* the whole left column is one slide-in drawer */
+  #left{
+    position:fixed; top:0; left:0; z-index:25;
+    width:min(92vw, 366px);
+    height:100vh; height:100dvh; max-height:100dvh;
+    padding:calc(10px + env(safe-area-inset-top)) 12px calc(24px + env(safe-area-inset-bottom));
+    overflow-y:auto; overflow-x:hidden; -webkit-overflow-scrolling:touch;
+    overscroll-behavior:contain;
+    display:flex; flex-direction:column; gap:10px;
+    background:#070a10; border-right:1px solid var(--line);
+    transform:translateX(-102%); visibility:hidden;
+    transition:transform .24s cubic-bezier(.4,0,.2,1), visibility .24s; }
+  body.nav #left{ transform:none; visibility:visible; }
+  #left .panel{ position:static; width:100%; }
+
+  .dhead{ display:flex; align-items:center; justify-content:space-between;
+    font-size:9px; letter-spacing:.16em; color:#7fd8ff; padding:0 3px 2px; }
+  .dhead button{ font:inherit; font-size:11px; letter-spacing:.08em; cursor:pointer;
+    color:var(--dim); background:#0e141d; border:1px solid var(--line);
+    border-radius:8px; padding:6px 12px; touch-action:manipulation;
+    -webkit-tap-highlight-color:transparent; }
+
+  /* the notes come along in the drawer instead of floating over the scene */
+  #left #notes{ position:static; inset:auto; width:100%; max-height:none;
+    overflow:visible; padding:0 4px 4px; }
+
+  /* live readout that stays put while the drawer is shut */
+  #chip{ position:fixed; z-index:15; left:50%; transform:translateX(-50%);
+    bottom:calc(12px + env(safe-area-inset-bottom));
+    display:flex; align-items:baseline; gap:10px; pointer-events:none;
+    padding:7px 15px; border-radius:999px; font-size:11px; color:var(--dim);
+    background:linear-gradient(180deg, rgba(9,13,20,.94), rgba(9,13,20,.78));
+    border:1px solid var(--line); backdrop-filter:blur(8px);
+    transition:opacity .18s ease; }
+  #chip b{ color:#fff; font-weight:600; }
+  #chip .dot{ color:#2b3c55; }
+  body.nav #chip{ opacity:0; }
+
+  /* finger-sized targets, only where fingers are used */
+  @media (hover:none), (max-width:760px){
+    .toggles{ gap:2px 10px; }
+    .toggles label{ padding:5px 0; }
+    .toggles input[type=checkbox]{ width:17px; height:17px; }
+    input[type=range]{ height:32px; margin-bottom:12px; }
+    input[type=range]::-webkit-slider-thumb{ width:20px; height:20px; margin-top:-8px; }
+    input[type=range]::-moz-range-thumb{ width:18px; height:18px; }
+    #ui{ padding:14px; }
+    #notes{ font-size:10.5px; }
+  }
+</style>
+</head>
+<body>
+<div id="app"></div>
+<div id="boot">loading three.js from CDN…</div>
+
+<button id="burger" type="button" aria-expanded="false" aria-controls="left" aria-label="show controls">
+  <i></i><i></i><i></i>
+</button>
+<div id="scrim"></div>
+
+<div id="left">
+<div class="dhead"><span>CONTROLS</span><button id="drawerClose" type="button">close</button></div>
+<div id="ui" class="panel">
+  <h1>QS273 · SPM HUB · 19″ WHEEL</h1>
+  <div class="sub">leakage field schematic — not FEA</div>
+
+  <div class="amps"><span id="ampsOut">300</span><em>A PHASE</em></div>
+  <input id="amps" type="range" min="0" max="600" step="5" value="300" />
+
+  <div class="row"><span>core saturation (indicative)</span><b id="satOut">0%</b></div>
+  <div class="bar"><i id="satBar"></i></div>
+
+  <div class="row"><span>leakage share of flux</span><b id="leakOut">0%</b></div>
+  <div class="bar"><i id="leakBar" class="hot"></i></div>
+
+  <div class="row"><span>copper loss · R = 15–30 mΩ</span><b id="cuOut">0 kW</b></div>
+  <div class="row"><span>leakage envelope · real scale</span><b id="envOut">Ø 290 mm</b></div>
+
+  <div class="sec">RADIAL ORDER · STATOR INSIDE</div>
+  <div class="rad">
+    <div><i>Ø16</i><span>axle</span></div>
+    <div><i>Ø66</i><span>cast Al carrier + 6 spokes</span></div>
+    <div><i>Ø170–224</i><span>laminated yoke</span></div>
+    <div><i>Ø224–244</i><b>teeth + copper coils</b></div>
+    <div><i>Ø217–223</i><span class="cov">cast Al shroud rim · coil bore lip</span></div>
+    <div><i>Ø224–244</i><span class="cov">copper exposed · bore, faces, sides</span></div>
+    <div><i>Ø251</i><span>tooth tip — stator ends here</span></div>
+    <div><i>1.0 mm</i><span class="gap">air gap</span></div>
+    <div><i>Ø253–265</i><span>magnets · 32 poles · rotating</span></div>
+    <div><i>Ø265–273</i><span>rotor shell · closed drum · 30° aperture</span></div>
+    <div><i>Ø483</i><span>rim bead seat</span></div>
+  </div>
+
+  <div class="sec">SWITCHING · PWM 20 kHz</div>
+
+  <div class="row"><span>wheel speed</span><b id="rpmOut">12 rpm</b></div>
+  <input id="rpm" type="range" min="0" max="1300" step="1" value="12" />
+
+  <div class="row"><span>electrical freq · 16 pp</span><b id="feOut">3 Hz</b></div>
+  <div class="row"><span>switch samples / elec cycle</span><b id="spcOut">6250</b></div>
+  <div class="row"><span>bus V / phase L (µH)</span>
+    <span><input id="vdc" class="num" type="number" value="72" min="24" max="200" step="1" />
+    <input id="luh" class="num" type="number" value="100" min="10" max="500" step="5" /></span>
+  </div>
+  <div class="row"><span>ripple ΔI · worst D = 0.5</span><b id="rippleOut">9.0 A</b></div>
+  <div class="row"><span>ripple as % of phase current</span><b id="ripPctOut">3.0%</b></div>
+  <div class="row"><span>extra HF copper loss</span><b id="hfOut">+0.04%</b></div>
+
+  <div class="toggles">
+    <label><input type="checkbox" id="tCut" checked /> section view</label>
+    <label><input type="checkbox" id="tShellWall" checked /> shell wall</label>
+    <label><input type="checkbox" id="tCover" checked /> shroud rim</label>
+    <label><input type="checkbox" id="tFaces" /> shroud face plates</label>
+    <label><input type="checkbox" id="tPlates" checked /> rotor end plates</label>
+    <label><input type="checkbox" id="tXray" /> shell x-ray</label>
+    <label><input type="checkbox" id="tSpin" checked /> rotor spin</label>
+    <label><input type="checkbox" id="tWheel" checked /> rim + spokes</label>
+    <label><input type="checkbox" id="tField" checked /> field lines</label>
+    <label><input type="checkbox" id="tLeak" checked /> leakage</label>
+    <label><input type="checkbox" id="tShell" checked /> shell</label>
+  </div>
+</div>
+
+<div id="legend" class="panel">
+  <div class="l"><span class="sw" style="background:linear-gradient(90deg,#c9a13a,#fff0a0)"></span>main gap-crossing flux (saturates)</div>
+  <div class="l"><span class="sw" style="background:linear-gradient(90deg,#2ee6ff,#ff3f7f)"></span>leakage envelope — real mm, fades at its edge</div>
+  <div class="l" style="margin-top:7px;opacity:.8">16 meridian flare arcs each end · 3 circumferential belts · 0.6 Hz ripple</div>
+</div>
+
+<div id="notes" class="panel">
+  <b>SCHEMATIC — NOT FEA.</b> No measured flux density, no B–H curve, no thermal model. Leakage paths and loop density are illustrative.
+  <ul>
+    <li class="hi"><b>SPM, outer rotor.</b> The stator — yoke, teeth, coils — is the inner body, and the coils are wound on the <em>inside</em> of the magnet ring. Magnets bond to the inside of the rotor shell, which is also the back iron (4.1 mm of steel). Copper Ø224–244, magnets Ø253–265, shell Ø265–273.</li>
+    <li class="hi"><b>Shroud is now rim-only.</b> The big flat face discs (Ø68–217.4 at z = ±34.1) are gone — that was the large circular wall filling the cavity. All that is left is the solid 3 mm cast aluminium wall at Ø217.4–223.4 standing the full stack height ±34.1: the lip right around the inside of the coils, which is the band you outlined. The cavity is open from the carrier out to Ø217.4, then the lip, then bare copper. Tick <b>shroud face plates</b> to restore the discs, or <b>shroud rim</b> off to remove them both.</li>
+    <li><b>Rotor end plates are a separate thing.</b> The ghost discs at z = ±38 spanning r = 46–136.5 are the rotor's own end plates, not the shroud. Untick <b>rotor end plates</b> to remove those too.</li>
+    <li><b>Shell wall.</b> Physically the back iron is a full 4.1 mm steel cylinder at Ø265–273 that closes the magnetic circuit, and that is what is <b>drawn by default</b> — the closed drum, not the two 6.5 mm end skirts. It keeps a <b>30° viewing aperture</b> centred at 30° in the plane, clear of the 64° section wedge, so the stator still shows through it: 266° of wall is drawn in total. Untick <b>shell wall</b> to drop back to the skirts spanning z = ±31.5 … ±38, which clear the copper skin at z = ±31.3 and open the stator to radial view. <b>shroud face plates</b> is still off by default.</li>
+    <li>Torque per unit air-gap shear stress goes as <b>r²·L</b>. Pull the gap in from Ø253 to Ø180 and you lose ~49% of the torque at the same stress, so the copper has to sit near the outside of a hub motor. It is the innermost part of the magnetic circuit, not the outermost part of the machine.</li>
+    <li class="hi"><b>Sanity check on the spec:</b> 485 N·m across a Ø253 × 50 mm gap is ~97 kPa of shear stress. Production hub motors run 30–50 kPa. That motor is 2–3× overstressed as specified — it needs more stack or a bigger rotor, not a bigger inverter.</li>
+    <li class="hi"><b>20 kHz is PWM switching, not electrical frequency.</b> Fundamental here is 160 Hz at 600 rpm — 125 switching periods per electrical cycle. Saturation, DC copper loss and the leakage envelope do not depend on it and are unchanged.</li>
+    <li class="hi">Switching does add ripple: 9 A pk-pk at 72 V / 100 µH, i.e. 1.5% of 600 A. Skin depth is 0.47 mm at 20 kHz vs 5.2 mm at 160 Hz, so the ripple's copper penalty is tiny.</li>
+    <li class="hi">20 kHz at 10–20 samples/cycle allows 1–2 kHz electrical ≈ 3750–7500 rpm (424–848 km/h on a Ø600 tyre). Not a limit for a hub motor.</li>
+    <li class="hi"><b>The rotor turns at real speed.</b> Angular rate is rpm × 2π/60 rad/s applied straight to the rotor group, so 12 rpm is 1.26 rad/s — one turn every 5 s. At 1300 rpm that is 136 rad/s, about 130° of rotation per 60 Hz frame: the drum will strobe or appear to run backwards. That is aliasing in the render, not a wrong rate — untick <b>rotor spin</b> for a still.</li>
+    <li>32 poles / 16 pole pairs — per the QS273 50H spec.</li>
+    <li>envelope radius = 145 mm × (1 + 1.25·I/600); half-length 46 mm × (1 + 1.35·I/600). Real millimetres; falloff illustrative.</li>
+    <li>0.6 Hz ripple is for legibility — illustrative, not a real EMF waveform.</li>
+    <li>coils redden copper-orange → deep red on tanh(I/170), the same curve as the saturation bar. That is a <b>saturation cue, not a thermal model</b> — no winding temperature, no coolant, no time constant.</li>
+    <li>600 A ≈ 5.4–10.8 kW of copper heat at R = 15–30 mΩ.</li>
+    <li>Rim bead seat Ø483 mm, tyre ≈ Ø600 mm, rotor Ø273 mm, 50 mm stack.</li>
+    <li>Bus voltage and phase inductance are <b>guesses</b> here (72 V / 100 µH). Real values change the ripple numbers, not the rest.</li>
+  </ul>
+</div>
+</div>
+
+<div id="chip"><b id="chipRpm">12</b>&nbsp;rpm<span class="dot">·</span><b id="chipA">300</b>&nbsp;A</div>
+
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+  }
+}
+</script>
+
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+const boot = document.getElementById('boot');
+
+function fail(msg){
+  if (!boot) return;
+  boot.className = 'bad';
+  boot.textContent = msg;
+}
+window.addEventListener('error', function (e) {
+  fail('SCRIPT ERROR: ' + (e.message || e.type));
+});
+window.addEventListener('unhandledrejection', function (e) {
+  fail('LOAD FAILED: ' + (e.reason && e.reason.message ? e.reason.message : e.reason));
+});
+
+try {
+
+/* ---------------- renderer ---------------- */
+const container = document.getElementById('app');
+const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio,
+  window.matchMedia('(pointer: coarse)').matches ? 1.6 : 2));
+renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.2;
+container.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x04060a);
+
+const camera = new THREE.PerspectiveCamera(42, window.innerWidth / window.innerHeight, 1, 8000);
+camera.position.set(470, 320, 790);
+camera.lookAt(0, 0, 0);
+
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.enableDamping = true;
+controls.dampingFactor = 0.07;
+controls.minDistance = 180;
+controls.maxDistance = 2600;
+controls.rotateSpeed = 0.85;
+controls.target.set(0, 0, 0);
+
+/* ---------------- touch input + portrait framing ----------------
+   One finger orbits, two fingers pinch-zoom and pan. The subject is fitted to
+   whichever of the two frustum angles is tighter, so a tall phone window
+   dollies the camera back until the whole wheel is inside the frame instead of
+   cropping it. The dolly runs along the CURRENT view direction, so a resize
+   never snaps away a rotation the user has made. */
+renderer.domElement.style.touchAction = 'none';
+controls.touches = { ONE: THREE.TOUCH.ROTATE, TWO: THREE.TOUCH.DOLLY_PAN };
+
+const SUBJECT_R = 322;            /* mm - tyre outer radius plus a little air */
+let framedAspect = 0;
+
+function frameSubject(force){
+  const aspect = window.innerWidth / Math.max(1, window.innerHeight);
+  if (!force && Math.abs(aspect - framedAspect) < 0.04) return;
+  framedAspect = aspect;
+
+  const vFov = camera.fov * Math.PI / 180;
+  const hFov = 2 * Math.atan(Math.tan(vFov / 2) * aspect);
+  const dist = SUBJECT_R / Math.sin(Math.min(vFov, hFov) / 2) * 1.06;
+
+  const dir = camera.position.clone().sub(controls.target).normalize();
+  camera.position.copy(controls.target).addScaledVector(dir, dist);
+  camera.lookAt(controls.target);
+
+  controls.minDistance = Math.max(180, dist * 0.35);
+  controls.maxDistance = Math.max(2600, dist * 1.6);
+}
+
+/* ---------------- lights ---------------- */
+scene.add(new THREE.HemisphereLight(0x5872a0, 0x070a10, 1.35));
+const keyLight = new THREE.DirectionalLight(0xa8bcff, 2.4);
+keyLight.position.set(0.8, 1, 0.9);
+scene.add(keyLight);
+const fillLight = new THREE.DirectionalLight(0xff8a3d, 1.3);
+fillLight.position.set(-1, -0.4, -0.7);
+scene.add(fillLight);
+const coreLight = new THREE.PointLight(0xff7a1a, 0, 480, 2);
+scene.add(coreLight);
+
+const grid = new THREE.GridHelper(2600, 52, 0x1b2735, 0x0d141c);
+grid.position.y = -430;
+grid.material.transparent = true;
+grid.material.opacity = 0.5;
+scene.add(grid);
+
+/* ---------------- dimensions (mm) ---------------- */
+const R_RIM        = 241.5;
+const R_ROTOR_OUT  = 136.5;
+const R_SHELL_IN   = 132.6;
+const R_MAG_OUT    = 132.4;
+const R_MAG_IN     = 126.4;
+const R_STAT_OUT   = 125.4;
+const R_YOKE_OUT   = 112;
+const R_YOKE_IN    = 85;
+const R_MAG_MID    = (R_MAG_OUT + R_MAG_IN) / 2;
+const H_STACK      = 50;
+const Z_PLATE      = 38;
+const N_POLES      = 32;
+const N_PAIRS      = N_POLES / 2;
+const N_SLOTS      = 36;
+
+/* ---------------- materials ---------------- */
+/* the rotor shell is the back iron: 4.1 mm of steel, solid by default */
+const matShell = new THREE.MeshStandardMaterial({ color: 0x3b4552, metalness: 0.95, roughness: 0.40 });
+const matPlate = new THREE.MeshStandardMaterial({ color: 0x39424f, metalness: 0.9, roughness: 0.42,
+  transparent: true, opacity: 0.12, side: THREE.DoubleSide, depthWrite: false });
+const matSteel = new THREE.MeshStandardMaterial({ color: 0x7f8896, metalness: 0.95, roughness: 0.3 });
+const matRim   = new THREE.MeshStandardMaterial({ color: 0xa7b0ba, metalness: 1.0, roughness: 0.26 });
+const matTyre  = new THREE.MeshStandardMaterial({ color: 0x141821, metalness: 0.05, roughness: 0.95 });
+const matStator = new THREE.MeshStandardMaterial({ color: 0x4a5668, metalness: 0.85, roughness: 0.5,
+  emissive: 0x000000, emissiveIntensity: 0 });
+const matCopper = new THREE.MeshStandardMaterial({ color: 0xc06a1e, metalness: 0.75, roughness: 0.42,
+  emissive: 0x000000, emissiveIntensity: 0.2 });
+const matMagN = new THREE.MeshStandardMaterial({ color: 0x2f74ff, metalness: 0.6, roughness: 0.35,
+  emissive: 0x0d2058, emissiveIntensity: 1, side: THREE.DoubleSide,
+  transparent: true, opacity: 0.62, depthWrite: false });
+const matMagS = new THREE.MeshStandardMaterial({ color: 0xff3b52, metalness: 0.6, roughness: 0.35,
+  emissive: 0x520d15, emissiveIntensity: 1, side: THREE.DoubleSide,
+  transparent: true, opacity: 0.62, depthWrite: false });
+
+const matMainFlux = new THREE.MeshBasicMaterial({ color: 0xffc24a, transparent: true, opacity: 0.3,
+  blending: THREE.AdditiveBlending, depthWrite: false });
+
+/* ---------------- helpers ---------------- */
+function pol(r, a, z){
+  return new THREE.Vector3(r * Math.cos(a), r * Math.sin(a), z);
+}
+
+function addSpoke(parent, a, b, mat, rad){
+  const dir = new THREE.Vector3().subVectors(b, a);
+  const len = dir.length();
+  if (len < 1) return;
+  const geo = new THREE.CylinderGeometry(rad, rad, len, 6, 1, false);
+  const m = new THREE.Mesh(geo, mat);
+  m.position.copy(a).addScaledVector(dir, 0.5);
+  m.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.clone().normalize());
+  parent.add(m);
+}
+
+/* ---------------- rotor ---------------- */
+const rotor = new THREE.Group();
+scene.add(rotor);
+
+const magSpan = (2 * Math.PI) / N_POLES * 0.88;
+
+/* section window, in planar angles */
+let sectionOn = true;
+const SEC_W = 64 * Math.PI / 180;
+const SEC_A = 22 * Math.PI / 180;
+
+/* side walls: the back iron is physically a full cylinder and is now drawn
+   closed by default, so the drum is what you see on load. Unticking
+   "shell wall" drops back to the two narrow end skirts and opens the stator
+   to radial view. */
+let shellOpen = false;
+const SHELL_BAND = 6.5;
+
+/* the aperture cut through the closed shell wall: a small viewing window, not
+   the 64 deg section wedge. Centred at 30 deg in the plane, 30 deg wide, so it
+   clears the section cut (48 ... 112 deg) and faces the default camera. */
+const HOLE_A = 15 * Math.PI / 180;
+const HOLE_W = 30 * Math.PI / 180;
+const TAU = Math.PI * 2;
+
+/* angular spans of shell wall to draw: the full turn, minus the section wedge
+   and - for the closed drum only - minus the small hole. */
+function shellArcs(withHole){
+  const gaps = [];
+  if (sectionOn) gaps.push([SEC_A + Math.PI / 2, SEC_W]);
+  if (withHole) gaps.push([HOLE_A, HOLE_W]);
+  const norm = gaps.map(function (g) {
+    return [((g[0] % TAU) + TAU) % TAU, g[1]];
+  }).sort(function (a, b) { return a[0] - b[0]; });
+  const arcs = [];
+  let cursor = 0;
+  for (const g of norm) {
+    if (g[0] > cursor) arcs.push([cursor, g[0] - cursor]);
+    cursor = Math.max(cursor, g[0] + g[1]);
+  }
+  if (cursor < TAU - 1e-6) arcs.push([cursor, TAU - cursor]);
+  return arcs;
+}
+
+/* rotor end plates: the ghost discs at z = +/-38. Not part of the shroud -
+   they are the rotor's own end plates and can be hidden on their own. */
+let platesOn = true;
+let plateMeshes = [];
+
+const rotorShell = new THREE.Group();
+const magGroup = new THREE.Group();
+rotor.add(rotorShell);
+rotor.add(magGroup);
+
+/* the shell wall lives in its own group so it can be rebuilt on its own */
+const shellGroup = new THREE.Group();
+rotorShell.add(shellGroup);
+
+function clearGroup(g){
+  while (g.children.length > 0) {
+    const c = g.children[0];
+    g.remove(c);
+    if (c.geometry) c.geometry.dispose();
+  }
+}
+
+/* shell wall: closed drum with a small hole (default), or open side (two end skirts) */
+function buildShellWall(){
+  clearGroup(shellGroup);
+
+  const arcs = shellArcs(!shellOpen);
+
+  if (shellOpen){
+    for (const s of [1, -1]){
+      for (const a of arcs){
+        const band = new THREE.Mesh(
+          new THREE.CylinderGeometry(R_ROTOR_OUT, R_ROTOR_OUT, SHELL_BAND, 96, 1, true, a[0], a[1]),
+          matShell);
+        band.rotation.x = Math.PI / 2;
+        band.position.z = s * (Z_PLATE - SHELL_BAND / 2);
+        shellGroup.add(band);
+      }
+    }
+  } else {
+    for (const a of arcs){
+      const wall = new THREE.Mesh(
+        new THREE.CylinderGeometry(R_ROTOR_OUT, R_ROTOR_OUT, Z_PLATE * 2, 96, 1, true, a[0], a[1]),
+        matShell);
+      wall.rotation.x = Math.PI / 2;
+      shellGroup.add(wall);
+    }
+  }
+}
+
+function buildRotorEnvelope(){
+  clearGroup(rotorShell);
+  clearGroup(magGroup);
+  plateMeshes = [];
+
+  const cut    = sectionOn ? SEC_W : 0;
+  const cStart = sectionOn ? SEC_A + Math.PI / 2 : 0;
+  const cLen   = 2 * Math.PI - cut;
+  const rStart = sectionOn ? SEC_A : 0;
+  const rLen   = 2 * Math.PI - cut;
+
+  rotorShell.add(shellGroup);
+  buildShellWall();
+
+  for (const s of [1, -1]) {
+    const plate = new THREE.Mesh(
+      new THREE.RingGeometry(46, R_ROTOR_OUT, 96, 1, rStart, rLen), matPlate);
+    plate.position.z = Z_PLATE * s;
+    plate.renderOrder = 3;
+    plate.visible = platesOn;
+    rotorShell.add(plate);
+    plateMeshes.push(plate);
+
+    const edge = new THREE.Mesh(
+      new THREE.TorusGeometry(R_ROTOR_OUT, 2.4, 8, 96, rLen), matSteel);
+    edge.rotation.z = rStart;
+    edge.position.z = Z_PLATE * s;
+    rotorShell.add(edge);
+  }
+
+  for (let k = 0; k < N_POLES; k++) {
+    const a0 = k * (2 * Math.PI) / N_POLES;
+    if (sectionOn) {
+      let phi = (a0 - Math.PI / 2 + magSpan / 2) % (2 * Math.PI);
+      if (phi < 0) phi += 2 * Math.PI;
+      if (phi >= SEC_A && phi <= SEC_A + SEC_W) continue;
+    }
+    const g = new THREE.CylinderGeometry(R_MAG_MID, R_MAG_MID, H_STACK, 4, 1, true, a0, magSpan);
+    const m = new THREE.Mesh(g, k % 2 === 0 ? matMagN : matMagS);
+    m.rotation.x = Math.PI / 2;
+    magGroup.add(m);
+  }
+}
+buildRotorEnvelope();
+
+for (const s of [1, -1]) {
+  const fl = new THREE.Mesh(new THREE.TorusGeometry(100, 4.8, 10, 72), matSteel);
+  fl.position.z = 40 * s;
+  rotor.add(fl);
+}
+
+const outboard = new THREE.Group();
+rotor.add(outboard);
+
+for (let i = 0; i < 36; i++) {
+  const side = (i % 2 === 0) ? 1 : -1;
+  const k = Math.floor(i / 2);
+  const hubAng = k * (2 * Math.PI / 18) + (side > 0 ? 0 : Math.PI / 18);
+  const rimAng = hubAng + side * 2 * (2 * Math.PI / 18);
+  addSpoke(outboard, pol(100, hubAng, 40 * side), pol(R_RIM, rimAng, 17 * side), matSteel, 1.1);
+}
+
+const rimBody = new THREE.Mesh(
+  new THREE.CylinderGeometry(R_RIM, R_RIM, 52, 96, 1, true), matRim);
+rimBody.rotation.x = Math.PI / 2;
+rimBody.material.side = THREE.DoubleSide;
+outboard.add(rimBody);
+
+for (const s of [1, -1]) {
+  const rf = new THREE.Mesh(new THREE.TorusGeometry(R_RIM + 3, 3.2, 8, 96), matRim);
+  rf.position.z = 25 * s;
+  outboard.add(rf);
+}
+
+const tyre = new THREE.Mesh(new THREE.TorusGeometry(271, 29, 18, 128), matTyre);
+tyre.scale.set(1, 1, 0.78);
+outboard.add(tyre);
+
+/* ---------------- stator ---------------- */
+const stator = new THREE.Group();
+scene.add(stator);
+
+const yOut = new THREE.Mesh(new THREE.CylinderGeometry(R_YOKE_OUT, R_YOKE_OUT, H_STACK, 96, 1, true), matStator);
+yOut.rotation.x = Math.PI / 2;
+stator.add(yOut);
+const yIn = new THREE.Mesh(new THREE.CylinderGeometry(R_YOKE_IN, R_YOKE_IN, H_STACK, 72, 1, true), matStator);
+yIn.rotation.x = Math.PI / 2;
+stator.add(yIn);
+for (const s of [1, -1]) {
+  const cap = new THREE.Mesh(new THREE.RingGeometry(R_YOKE_IN, R_YOKE_OUT, 96, 1), matStator);
+  cap.position.z = (H_STACK / 2) * s;
+  cap.material = matStator;
+  stator.add(cap);
+}
+
+/* --- stator core: laminated yoke, T-shaped teeth, coils wound inside the magnet ring --- */
+const matLam   = new THREE.MeshStandardMaterial({ color: 0x22262d, metalness: 0.65, roughness: 0.75 });
+const matInsul = new THREE.MeshStandardMaterial({ color: 0xeef1f4, metalness: 0.05, roughness: 0.55 });
+const matAlu   = new THREE.MeshStandardMaterial({ color: 0xb4bcc6, metalness: 0.9, roughness: 0.44 });
+const matAxle  = new THREE.MeshStandardMaterial({ color: 0x15181d, metalness: 0.55, roughness: 0.5 });
+
+/* copper ramps copper-orange -> deep red on the saturation curve */
+const CU_COOL      = new THREE.Color(0xc06a1e);
+const CU_HOT       = new THREE.Color(0xff1a10);
+const CU_EMIS_COOL = new THREE.Color(0x140700);
+const CU_EMIS_HOT  = new THREE.Color(0xff2008);
+
+const toothPitch = (2 * Math.PI) / N_SLOTS;
+const SHOE_T   = 3.4;
+const LEG_OUT  = R_STAT_OUT - SHOE_T;
+const LEG_MID  = (R_YOKE_OUT + LEG_OUT) / 2;
+const LEG_W    = (2 * Math.PI * LEG_MID / N_SLOTS) * 0.46;
+const SHOE_W   = (2 * Math.PI * (R_STAT_OUT - SHOE_T / 2) / N_SLOTS) * 0.72;
+const COIL_TUBE = 2.3;
+const COIL_HW   = LEG_W / 2 + 2.0;
+const COIL_HL   = H_STACK / 2 + 4.0;
+
+/* T-shaped teeth: radial leg + wider shoe at the air gap */
+for (let j2 = 0; j2 < N_SLOTS; j2++) {
+  const a = (j2 + 0.5) * toothPitch;
+
+  const leg = new THREE.Mesh(new THREE.BoxGeometry(LEG_OUT - R_YOKE_OUT, LEG_W, H_STACK), matStator);
+  leg.position.copy(pol(LEG_MID, a, 0));
+  leg.rotation.z = a;
+  stator.add(leg);
+
+  const shoe = new THREE.Mesh(new THREE.BoxGeometry(SHOE_T, SHOE_W, H_STACK), matStator);
+  shoe.position.copy(pol(R_STAT_OUT - SHOE_T / 2, a, 0));
+  shoe.rotation.z = a;
+  stator.add(shoe);
+}
+
+/* rounded coil bundle per tooth: three turns, proud of both stack ends */
+function coilLoop(a, rMid, halfW, halfL) {
+  const et = new THREE.Vector3(-Math.sin(a), Math.cos(a), 0);
+  const pts = [];
+  const n = 20;
+  for (let i2 = 0; i2 < n; i2++) {
+    const th = i2 * 2 * Math.PI / n;
+    const c = Math.cos(th), s = Math.sin(th);
+    const tw = Math.sign(c) * Math.pow(Math.abs(c), 0.58) * halfW;
+    const ax = Math.sign(s) * Math.pow(Math.abs(s), 0.58) * halfL;
+    pts.push(pol(rMid, a, ax).addScaledVector(et, tw));
+  }
+  return pts;
+}
+
+for (let j2 = 0; j2 < N_SLOTS; j2++) {
+  const a = (j2 + 0.5) * toothPitch;
+  for (const dr of [-2.8, 0, 2.8]) {
+    const curve = new THREE.CatmullRomCurve3(
+      coilLoop(a, LEG_MID + dr, COIL_HW, COIL_HL), true, 'catmullrom', 0.5);
+    const coil = new THREE.Mesh(new THREE.TubeGeometry(curve, 48, COIL_TUBE, 6, true), matCopper);
+    stator.add(coil);
+  }
+}
+
+/* white insulator caps where each coil meets the core, both ends */
+for (let j2 = 0; j2 < N_SLOTS; j2++) {
+  const a = (j2 + 0.5) * toothPitch;
+  for (const s of [1, -1]) {
+    const cap = new THREE.Mesh(new THREE.BoxGeometry(6.0, LEG_W + 4.4, 3.0), matInsul);
+    cap.position.copy(pol(112.8, a, s * (H_STACK / 2 + 1.4)));
+    cap.rotation.z = a;
+    stator.add(cap);
+  }
+}
+
+/* ---- cast aluminium shroud: RIM ONLY ---------------------------------------
+   The coil bundle stands proud of the stack: loop half-length 29 mm plus a
+   2.3 mm tube radius puts the copper skin at z = +/-31.3 mm, and the three
+   turns run at r = 114.2 / 117.0 / 119.8, so the copper occupies
+   r = 111.9 ... 122.1  (dia 223.8 ... 244.2).
+
+   What is drawn now:
+     - ONE solid wall, dia 217.4 -> dia 223.4, spanning z = +/-34.1. That is the
+       casting lip you see right around the inside of the windings. It is the
+       only shroud geometry visible by default.
+   What is NOT drawn by default:
+     - the two flat face annuli dia 68 -> dia 217.4. They were the large
+       circular wall filling the cavity. They live in coverFaces, hidden by
+       default, and can be restored with the "shroud face plates" toggle.
+   Nothing is covered outboard of dia 223.4, so the copper stays fully exposed
+   on the bore, both faces and the sides. 0.2 mm clearance to copper at 111.9.
+   It belongs to the STATOR - it does not rotate.                            */
+const matCover = new THREE.MeshStandardMaterial({ color: 0xaab3be, metalness: 0.90, roughness: 0.52,
+  side: THREE.DoubleSide });
+
+const COVER_R_IN   = 34.0;                        // dia 68   - clears the dia 66 carrier
+const COVER_R_OUT  = 111.7;                       // dia 223.4 - 0.2 mm inboard of the copper
+const COVER_WALL_T = 3.0;                         // radial thickness of the rim
+const COVER_R_BORE = COVER_R_OUT - COVER_WALL_T;  // dia 217.4 - the face annulus stops here
+const COVER_FACE   = 31.5;                        // inboard face plane, clear of copper at 31.3
+const COVER_T      = 2.6;                         // face thickness
+const COVER_Z_OUT  = COVER_FACE + COVER_T;        // 34.1 - outer face plane
+
+const coverGroup = new THREE.Group();              // the rim wall
+stator.add(coverGroup);
+
+const coverFaces = new THREE.Group();              // the flat discs - OFF by default
+coverFaces.visible = false;
+coverGroup.add(coverFaces);
+
+function annulusGeo(rIn, rOut, thick){
+  const sh = new THREE.Shape();
+  sh.absarc(0, 0, rOut, 0, Math.PI * 2, false);
+  const ho = new THREE.Path();
+  ho.absarc(0, 0, rIn, 0, Math.PI * 2, true);
+  sh.holes.push(ho);
+  return new THREE.ExtrudeGeometry(sh, { depth: thick, bevelEnabled: false, curveSegments: 84 });
+}
+
+/* the rim: a solid wall standing at the inner diameter of the coils */
+const rimWall = new THREE.Mesh(
+  annulusGeo(COVER_R_BORE, COVER_R_OUT, COVER_Z_OUT * 2), matCover);
+rimWall.position.z = -COVER_Z_OUT;
+coverGroup.add(rimWall);
+
+/* the faces: cavity only, hidden by default - these were the big discs */
+for (const s of [1, -1]) {
+  const plate = new THREE.Mesh(annulusGeo(COVER_R_IN, COVER_R_BORE, COVER_T), matCover);
+  plate.position.z = s > 0 ? COVER_FACE : -COVER_Z_OUT;
+  coverFaces.add(plate);
+
+  const bossLip = new THREE.Mesh(new THREE.TorusGeometry(COVER_R_IN + 2.2, 2.4, 8, 64), matCover);
+  bossLip.position.z = s * (COVER_FACE + COVER_T * 0.5);
+  coverFaces.add(bossLip);
+}
+
+/* lamination stack lines: rings on the yoke OD and bore */
+const N_LAM = 25;
+for (let i2 = 0; i2 < N_LAM; i2++) {
+  const z = -H_STACK / 2 + (i2 + 0.5) * (H_STACK / N_LAM);
+  const ringOut = new THREE.Mesh(new THREE.TorusGeometry(R_YOKE_OUT + 0.15, 0.42, 3, 72), matLam);
+  ringOut.position.z = z;
+  stator.add(ringOut);
+  const ringIn = new THREE.Mesh(new THREE.TorusGeometry(R_YOKE_IN - 0.15, 0.42, 3, 56), matLam);
+  ringIn.position.z = z;
+  stator.add(ringIn);
+}
+
+/* laminate lines across each tooth face, one instanced draw call */
+const LAM_TEETH = 9;
+const lamInst = new THREE.InstancedMesh(
+  new THREE.BoxGeometry(0.9, 1, 0.5), matLam, N_SLOTS * LAM_TEETH);
+const lamDummy = new THREE.Object3D();
+let lamIdx = 0;
+for (let j2 = 0; j2 < N_SLOTS; j2++) {
+  const a = (j2 + 0.5) * toothPitch;
+  for (let i2 = 0; i2 < LAM_TEETH; i2++) {
+    const z = -H_STACK / 2 + (i2 + 0.5) * (H_STACK / LAM_TEETH);
+    lamDummy.position.copy(pol(R_STAT_OUT + 0.05, a, z));
+    lamDummy.rotation.set(0, 0, a);
+    lamDummy.scale.set(1, SHOE_W * 0.96, 1);
+    lamDummy.updateMatrix();
+    lamInst.setMatrixAt(lamIdx++, lamDummy.matrix);
+  }
+}
+lamInst.instanceMatrix.needsUpdate = true;
+lamInst.frustumCulled = false;
+stator.add(lamInst);
+
+/* cast aluminium stator carrier: hub with six spokes out to the yoke bore */
+const hubBody = new THREE.Mesh(new THREE.CylinderGeometry(33, 33, 44, 36), matAlu);
+hubBody.rotation.x = Math.PI / 2;
+stator.add(hubBody);
+
+const hubBoss = new THREE.Mesh(new THREE.CylinderGeometry(19, 19, 66, 26), matAlu);
+hubBoss.rotation.x = Math.PI / 2;
+stator.add(hubBoss);
+
+for (let k2 = 0; k2 < 6; k2++) {
+  const a = k2 * (Math.PI / 3) + 0.26;
+  const sp = new THREE.Mesh(new THREE.BoxGeometry(R_YOKE_IN + 3 - 30, 15, 18), matAlu);
+  sp.position.copy(pol((30 + R_YOKE_IN + 3) / 2, a, 0));
+  sp.rotation.z = a;
+  stator.add(sp);
+}
+
+const axle = new THREE.Mesh(new THREE.CylinderGeometry(8, 8, 300, 20), matAxle);
+axle.rotation.x = Math.PI / 2;
+stator.add(axle);
+
+const axleWrap = new THREE.Mesh(new THREE.CylinderGeometry(11, 11, 46, 16), matAxle);
+axleWrap.rotation.x = Math.PI / 2;
+axleWrap.position.z = 66;
+stator.add(axleWrap);
+
+const arm = new THREE.Mesh(new THREE.BoxGeometry(9, 60, 7), matSteel);
+arm.position.set(0, 34, 138);
+stator.add(arm);
+
+/* ---------------- main flux (static geometry) ---------------- */
+const mainRoot = new THREE.Group();
+scene.add(mainRoot);
+
+const thetaPole = (2 * Math.PI) / N_POLES;
+for (const zl of [-16, 0, 16]) {
+  for (let k = 0; k < N_PAIRS; k++) {
+    const t0 = k * (2 * Math.PI / N_PAIRS);
+    const pts = [
+      pol(R_STAT_OUT, t0, zl),
+      pol(R_MAG_IN, t0 + thetaPole * 0.5, zl),
+      pol(R_SHELL_IN, t0 + thetaPole, zl),
+      pol(R_MAG_IN, t0 + thetaPole * 1.5, zl),
+      pol(R_STAT_OUT, t0 + thetaPole * 2, zl),
+      pol(118, t0 + thetaPole, zl),
+      pol(R_YOKE_OUT + 2, t0, zl),
+      pol(118, t0 - thetaPole * 0, zl)
+    ];
+    const curve = new THREE.CatmullRomCurve3(pts, true, 'catmullrom', 0.5);
+    const geo = new THREE.TubeGeometry(curve, 64, 1.15, 6, true);
+    const m = new THREE.Mesh(geo, matMainFlux);
+    m.renderOrder = 6;
+    mainRoot.add(m);
+  }
+}
+
+/* ---------------- leakage envelope (rebuilt to true scale) ---------------- */
+const leakRoot = new THREE.Group();
+scene.add(leakRoot);
+let leakMeshes = [];
+let builtT = -1;
+
+const LEAK_VERT = [
+  'uniform float uR0;',
+  'uniform float uE;',
+  'uniform float uLz;',
+  'uniform float uOpacity;',
+  'varying float vA;',
+  'void main() {',
+  '  float r = length(position.xy);',
+  '  float ur = clamp((r - uR0) / max(uE - uR0, 0.001), 0.0, 1.0);',
+  '  float uz = clamp(abs(position.z) / max(uLz, 0.001), 0.0, 1.0);',
+  '  float u = max(ur, uz);',
+  '  vA = uOpacity * pow(1.0 - smoothstep(0.35, 1.0, u), 1.4);',
+  '  gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);',
+  '}'
+].join('\n');
+
+const LEAK_FRAG = [
+  'uniform vec3 uColor;',
+  'varying float vA;',
+  'void main() {',
+  '  gl_FragColor = vec4(uColor, vA);',
+  '}'
+].join('\n');
+
+function makeLeakMat(){
+  return new THREE.ShaderMaterial({
+    uniforms: {
+      uR0: { value: R_SHELL_IN },
+      uE: { value: 145 },
+      uLz: { value: 46 },
+      uOpacity: { value: 0.3 },
+      uColor: { value: new THREE.Color(0x33e0ff) }
+    },
+    vertexShader: LEAK_VERT,
+    fragmentShader: LEAK_FRAG,
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    side: THREE.DoubleSide
+  });
+}
+
+function clearLeak(){
+  for (const m of leakMeshes) {
+    m.geometry.dispose();
+    m.material.dispose();
+  }
+  leakMeshes = [];
+  while (leakRoot.children.length > 0) leakRoot.remove(leakRoot.children[0]);
+}
+
+function addLeakMesh(geo, phase, envelopeR, envelopeL){
+  const mat = makeLeakMat();
+  mat.uniforms.uE.value = envelopeR;
+  mat.uniforms.uLz.value = envelopeL;
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.renderOrder = 7;
+  mesh.userData.phase = phase;
+  mesh.userData.base = 0.3;
+  leakRoot.add(mesh);
+  leakMeshes.push(mesh);
+  return mesh;
+}
+
+function buildLeak(t){
+  clearLeak();
+  const E = 145 * (1 + 1.25 * t);
+  const Lz = 46 * (1 + 1.35 * t);
+  const R0 = R_SHELL_IN;
+  const tubeR = 2.2 + 1.6 * t;
+
+  for (let k = 0; k < 16; k++) {
+    const phi = k * (2 * Math.PI) / 16;
+    for (const s of [1, -1]) {
+      const dr = function (u) { return R0 + u * (E - R0); };
+      const dz = function (u) { return s * u * Lz; };
+      const prof = [
+        [dr(0.02), dz(0.30)],
+        [dr(0.35), dz(0.55)],
+        [dr(0.92), dz(0.72)],
+        [dr(1.00), dz(0.95)],
+        [dr(0.62), dz(1.00)],
+        [dr(0.22), dz(0.72)],
+        [dr(0.04), dz(0.42)]
+      ];
+      const pts = prof.map(function (p) { return pol(p[0], phi, p[1]); });
+      const curve = new THREE.CatmullRomCurve3(pts, true, 'catmullrom', 0.5);
+      const geo = new THREE.TubeGeometry(curve, 56, tubeR, 6, true);
+      addLeakMesh(geo, phi + (s > 0 ? 0 : Math.PI), E, Lz);
+    }
+  }
+
+  const beltFrac = [0.42, 0.62, 0.42];
+  for (let i = 0; i < 3; i++) {
+    const rr = R0 + beltFrac[i] * (E - R0);
+    const zz = (i - 1) * 0.45 * Lz;
+    const geo = new THREE.TorusGeometry(rr, tubeR * 0.8, 6, 140);
+    const m = addLeakMesh(geo, i * 1.1, E, Lz);
+    m.position.z = zz;
+  }
+
+  builtT = t;
+}
+
+/* ---------------- HUD refs ---------------- */
+const el = {
+  amps: document.getElementById('amps'),
+  ampsOut: document.getElementById('ampsOut'),
+  satOut: document.getElementById('satOut'),
+  satBar: document.getElementById('satBar'),
+  leakOut: document.getElementById('leakOut'),
+  leakBar: document.getElementById('leakBar'),
+  cuOut: document.getElementById('cuOut'),
+  envOut: document.getElementById('envOut'),
+  rpm: document.getElementById('rpm'),
+  rpmOut: document.getElementById('rpmOut'),
+  feOut: document.getElementById('feOut'),
+  spcOut: document.getElementById('spcOut'),
+  vdc: document.getElementById('vdc'),
+  luh: document.getElementById('luh'),
+  rippleOut: document.getElementById('rippleOut'),
+  ripPctOut: document.getElementById('ripPctOut'),
+  hfOut: document.getElementById('hfOut'),
+  chipRpm: document.getElementById('chipRpm'),
+  chipA: document.getElementById('chipA')
+};
+
+/* ---------------- switching model ---------------- */
+/* the visual rotation is the real one: rpm * 2*PI/60 rad/s */
+let rpmNow = 12;
+const F_SW = 20000;
+const POLE_PAIRS = 16;
+const F_R_ASSUMED = 5;
+
+function num(id){
+  const v = parseFloat(el[id].value);
+  return isFinite(v) ? v : 0;
+}
+
+function pwmUpdate(I){
+  const rpm = Math.max(0, num('rpm'));
+  rpmNow = rpm;
+  const vdc = Math.max(1, num('vdc'));
+  const luh = Math.max(1, num('luh'));
+
+  const fe = rpm / 60 * POLE_PAIRS;
+  const spc = fe > 0.01 ? F_SW / fe : 0;
+  const dI = vdc * 0.25 / (luh * 1e-6 * F_SW);
+  const iRip = dI / (2 * Math.sqrt(3));
+
+  el.rpmOut.textContent = rpm.toFixed(0) + ' rpm';
+  el.chipRpm.textContent = rpm.toFixed(0);
+  el.feOut.textContent = fe.toFixed(0) + ' Hz';
+  el.spcOut.textContent = spc > 0 ? spc.toFixed(0) : '—';
+  el.rippleOut.textContent = dI.toFixed(1) + ' A';
+  el.ripPctOut.textContent = I >= 1 ? (100 * dI / I).toFixed(1) + '%' : '—';
+
+  const hf = I >= 1 ? 100 * (iRip * iRip) / (I * I) * F_R_ASSUMED : 0;
+  el.hfOut.textContent = I >= 1 ? '+' + hf.toFixed(2) + '%' : '—';
+}
+
+/* ---------------- update ---------------- */
+const leakColor = new THREE.Color();
+
+function update(I){
+  const t = Math.min(1, I / 600);
+  const mainIdx = Math.tanh(I / 190);
+  const leakIdx = 0.45 * t;
+  const share = leakIdx / (mainIdx + leakIdx + 1e-9);
+  const satPct = 100 * Math.tanh(I / 170);
+
+  if (Math.abs(t - builtT) > 0.0004) buildLeak(t);
+
+  const E = 145 * (1 + 1.25 * t);
+  const base = 0.20 + 0.55 * t;
+  leakColor.setHSL(0.55 - 0.55 * t, 1.0, 0.58);
+  for (const m of leakMeshes) {
+    m.userData.base = base;
+    m.material.uniforms.uColor.value.copy(leakColor);
+  }
+
+  matMainFlux.color.setHSL(0.13 - 0.05 * t, 1.0, 0.55 + 0.10 * t);
+  matMainFlux.opacity = 0.10 + 0.80 * mainIdx;
+
+  matStator.emissive.setHSL(0.09 - 0.07 * t, 1.0, 0.5);
+  matStator.emissiveIntensity = 0.03 + 1.4 * Math.pow(t, 1.6);
+
+  const cuSat = satPct / 100;
+  matCopper.color.copy(CU_COOL).lerp(CU_HOT, cuSat);
+  matCopper.emissive.copy(CU_EMIS_COOL).lerp(CU_EMIS_HOT, cuSat);
+  matCopper.emissiveIntensity = 0.10 + 0.80 * cuSat * cuSat;
+
+  coreLight.intensity = 8000 * t * t;
+
+  el.ampsOut.textContent = Math.round(I);
+  el.chipA.textContent = Math.round(I);
+  el.satOut.textContent = Math.round(satPct) + '%';
+  el.satBar.style.width = satPct.toFixed(1) + '%';
+  el.leakOut.textContent = Math.round(share * 100) + '%';
+  el.leakBar.style.width = (share * 100).toFixed(1) + '%';
+  el.envOut.textContent = 'Ø ' + Math.round(2 * E) + ' mm';
+
+  const lo = I * I * 0.015 / 1000;
+  const hi = I * I * 0.030 / 1000;
+  el.cuOut.textContent = I < 1 ? '0 kW'
+    : (lo < 10 ? lo.toFixed(1) : lo.toFixed(0)) + '–'
+      + (hi < 10 ? hi.toFixed(1) : hi.toFixed(0)) + ' kW';
+
+  pwmUpdate(I);
+}
+
+/* ---------------- UI ---------------- */
+let spinning = true;
+
+el.amps.addEventListener('input', function (e) {
+  update(parseFloat(e.target.value));
+});
+
+el.rpm.addEventListener('input', function () {
+  pwmUpdate(parseFloat(el.amps.value));
+});
+
+el.vdc.addEventListener('input', function () {
+  pwmUpdate(parseFloat(el.amps.value));
+});
+
+el.luh.addEventListener('input', function () {
+  pwmUpdate(parseFloat(el.amps.value));
+});
+
+document.getElementById('tSpin').addEventListener('change', function (e) {
+  spinning = e.target.checked;
+});
+
+document.getElementById('tCut').addEventListener('change', function (e) {
+  sectionOn = e.target.checked;
+  buildRotorEnvelope();
+});
+
+document.getElementById('tShellWall').addEventListener('change', function (e) {
+  shellOpen = !e.target.checked;
+  buildRotorEnvelope();
+});
+
+document.getElementById('tCover').addEventListener('change', function (e) {
+  coverGroup.visible = e.target.checked;
+});
+
+document.getElementById('tFaces').addEventListener('change', function (e) {
+  coverFaces.visible = e.target.checked;
+  coverGroup.visible = true;
+});
+
+document.getElementById('tPlates').addEventListener('change', function (e) {
+  platesOn = e.target.checked;
+  for (const p of plateMeshes) p.visible = platesOn;
+});
+
+document.getElementById('tXray').addEventListener('change', function (e) {
+  const on = e.target.checked;
+  matShell.transparent = on;
+  matShell.opacity = on ? 0.13 : 1.0;
+  matShell.depthWrite = !on;
+  matShell.needsUpdate = true;
+});
+
+document.getElementById('tWheel').addEventListener('change', function (e) {
+  outboard.visible = e.target.checked;
+});
+
+document.getElementById('tField').addEventListener('change', function (e) {
+  mainRoot.visible = e.target.checked;
+});
+
+document.getElementById('tLeak').addEventListener('change', function (e) {
+  leakRoot.visible = e.target.checked;
+});
+
+document.getElementById('tShell').addEventListener('change', function (e) {
+  rotorShell.visible = e.target.checked;
+});
+
+/* ---------------- drawer ---------------- */
+const burger = document.getElementById('burger');
+const scrim = document.getElementById('scrim');
+const drawerClose = document.getElementById('drawerClose');
+
+function setNav(open){
+  document.body.classList.toggle('nav', open);
+  burger.setAttribute('aria-expanded', open ? 'true' : 'false');
+  burger.setAttribute('aria-label', open ? 'hide controls' : 'show controls');
+}
+
+burger.addEventListener('click', function () {
+  setNav(!document.body.classList.contains('nav'));
+});
+scrim.addEventListener('click', function () { setNav(false); });
+drawerClose.addEventListener('click', function () { setNav(false); });
+document.addEventListener('keydown', function (e) {
+  if (e.key === 'Escape' || e.key === 'Esc') setNav(false);
+});
+setNav(false);
+
+/* ---------------- loop ---------------- */
+const clock = new THREE.Clock();
+
+function animate(){
+  requestAnimationFrame(animate);
+  const dt = Math.min(clock.getDelta(), 0.05);
+  const now = clock.elapsedTime;
+
+  if (spinning) rotor.rotation.z += dt * (rpmNow * Math.PI * 2 / 60);
+
+  for (const m of leakMeshes) {
+    const u = m.material.uniforms;
+    const phase = m.userData.phase;
+    u.uOpacity.value = m.userData.base * (0.65 + 0.35 * Math.sin(2 * Math.PI * 0.6 * now + phase));
+  }
+
+  controls.update();
+  renderer.render(scene, camera);
+}
+
+window.addEventListener('resize', function () {
+  camera.aspect = window.innerWidth / window.innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(window.innerWidth, window.innerHeight);
+  frameSubject(false);
+});
+window.addEventListener('orientationchange', function () {
+  setTimeout(function () { frameSubject(true); }, 220);
+});
+
+frameSubject(true);
+update(300);
+animate();
+boot.style.display = 'none';
+
+} catch (err) {
+  fail('INIT FAILED — the scene did not build.' + '\n\n' + err.message + '\n\n' + (err.stack || ''));
+  console.error(err);
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,332 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>Snake3D – WebGL2 port</title>
+<style>
+html,body{margin:0;height:100%;overflow:hidden;background:#000;font-family:system-ui,sans-serif;touch-action:none;user-select:none}
+canvas#gl{display:block;width:100vw;height:100vh}
+#hud{position:fixed;top:8px;left:8px;color:#fff;font-size:14px;text-shadow:0 1px 2px #000;pointer-events:none;max-width:60vw}
+#load{position:fixed;top:8px;right:8px;background:#ffd400;color:#000;border:0;border-radius:6px;padding:8px 10px;font-weight:700;cursor:pointer}
+#joy{position:fixed;left:24px;bottom:24px;width:140px;height:140px;border-radius:50%;background:rgba(255,255,255,.12);border:2px solid rgba(255,255,255,.3)}
+#knob{position:absolute;left:45px;top:45px;width:50px;height:50px;border-radius:50%;background:rgba(255,255,255,.55)}
+#jump{position:fixed;right:24px;bottom:40px;width:80px;height:80px;border-radius:50%;background:rgba(255,212,0,.35);border:2px solid rgba(255,212,0,.7);color:#fff;font-weight:700;display:flex;align-items:center;justify-content:center}
+#err{position:fixed;bottom:8px;left:50%;transform:translateX(-50%);color:#f88;font-size:12px;max-width:60vw;text-align:center;text-shadow:0 1px 2px #000}
+</style></head><body>
+<canvas id="gl"></canvas>
+<div id="hud">Snake3D · length <b id="len">1</b><br><small>Drag: camera · WASD/stick: move · Space/double-tap: jump</small></div>
+<button id="load">Load .scene / .mesh32</button>
+<input id="files" type="file" multiple accept=".mesh32,.scene,.txt" hidden>
+<div id="joy"><div id="knob"></div></div><div id="jump">JUMP</div>
+<div id="err"></div>
+<script>
+"use strict";
+const add=(a,b)=>[a[0]+b[0],a[1]+b[1],a[2]+b[2]], sub=(a,b)=>[a[0]-b[0],a[1]-b[1],a[2]-b[2]];
+const scl=(a,s)=>[a[0]*s,a[1]*s,a[2]*s], dot=(a,b)=>a[0]*b[0]+a[1]*b[1]+a[2]*b[2];
+const cross=(a,b)=>[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]];
+const len=a=>Math.hypot(a[0],a[1],a[2]), norm=a=>{const l=len(a);return l>0?scl(a,1/l):[0,0,0]};
+const lerp=(a,b,t)=>[a[0]+(b[0]-a[0])*t,a[1]+(b[1]-a[1])*t,a[2]+(b[2]-a[2])*t];
+const DEG=Math.PI/180;
+const M={
+ id(){const m=new Float32Array(16);m[0]=m[5]=m[10]=m[15]=1;return m},
+ mul(a,b){const o=new Float32Array(16);for(let c=0;c<4;c++)for(let r=0;r<4;r++){let s=0;for(let k=0;k<4;k++)s+=a[k*4+r]*b[c*4+k];o[c*4+r]=s}return o},
+ T(v){const m=M.id();m[12]=v[0];m[13]=v[1];m[14]=v[2];return m},
+ S(s){const m=M.id();m[0]=m[5]=m[10]=s;return m},
+ R(deg,ax){const m=M.id(),l=len(ax);if(!l||!deg||isNaN(deg))return m;const[x,y,z]=scl(ax,1/l),c=Math.cos(deg*DEG),s=Math.sin(deg*DEG),t=1-c;
+  m[0]=t*x*x+c;m[1]=t*x*y+s*z;m[2]=t*x*z-s*y;m[4]=t*x*y-s*z;m[5]=t*y*y+c;m[6]=t*y*z+s*x;m[8]=t*x*z+s*y;m[9]=t*y*z-s*x;m[10]=t*z*z+c;return m},
+ persp(fovy,asp,n,f){const t=1/Math.tan(fovy*DEG/2),m=new Float32Array(16);m[0]=t/asp;m[5]=t;m[10]=(f+n)/(n-f);m[11]=-1;m[14]=2*f*n/(n-f);return m},
+ lookAt(e,c,u){const f=norm(sub(c,e)),s=norm(cross(f,u)),q=cross(s,f),m=M.id();
+  m[0]=s[0];m[4]=s[1];m[8]=s[2];m[1]=q[0];m[5]=q[1];m[9]=q[2];m[2]=-f[0];m[6]=-f[1];m[10]=-f[2];
+  m[12]=-dot(s,e);m[13]=-dot(q,e);m[14]=dot(f,e);return m}
+};
+const canvas=document.getElementById('gl'), gl=canvas.getContext('webgl2',{antialias:true});
+const errBox=document.getElementById('err'); const warn=m=>{errBox.textContent+=(errBox.textContent?' · ':'')+m;console.warn(m)};
+if(!gl) warn('WebGL2 not supported on this browser');
+
+let prog,U={},MAX_MTX=64;
+function patchFrag(src){
+ return src
+  .replace(/vec3\s+calcPointLight\s*\(\s*int\s+idx\s*,/,'vec3 calcPointLight(PointLight light,')
+  .replace(/PointLight\s+light\s*=\s*u_PointLights\[idx\];/,'')
+  .replace(/u_PointLights\[idx\]\./g,'light.')
+  .replace(/for\s*\(\s*int\s+i\s*=\s*0\s*;\s*i\s*<\s*u_PointLightCount\s*;\s*i\+\+\s*\)\s*totalLight\s*\+=\s*calcPointLight\s*\(\s*i\s*,\s*normal\s*\)\s*;/,
+   'for (int i=0; i<MAX_POINT_LIGHTS; i++){ if(i>=u_PointLightCount) break; totalLight += calcPointLight(u_PointLights[i], normal); }');
+}
+function buildProgram(vsSrc,fsSrc){
+ for(const n of[64,32,25]){
+  const vs=vsSrc.replace(/MAX_MTX_STACK\s*=\s*\d+/,'MAX_MTX_STACK = '+n);
+  const mk=(t,s)=>{const h=gl.createShader(t);gl.shaderSource(h,s);gl.compileShader(h);if(!gl.getShaderParameter(h,gl.COMPILE_STATUS))throw new Error(gl.getShaderInfoLog(h));return h};
+  try{const p=gl.createProgram();gl.attachShader(p,mk(gl.VERTEX_SHADER,vs));gl.attachShader(p,mk(gl.FRAGMENT_SHADER,patchFrag(fsSrc)));
+   ['vertPos','vertUV','vertColor','vertNormal','vertWeight','vertBoneIdx'].forEach((a,i)=>gl.bindAttribLocation(p,i,a));
+   gl.linkProgram(p);if(!gl.getProgramParameter(p,gl.LINK_STATUS))throw new Error(gl.getProgramInfoLog(p));
+   MAX_MTX=n;return p}catch(e){console.warn('shader build with MAX_MTX_STACK='+n+' failed:',e.message);if(n===25)throw e}}
+}
+function initUniforms(){
+ const names=['mView','mProj','mModels[0]','parentMtxIndices[0]','sphereMapping','u_TexScrollS','u_TexScrollT','u_Time','u_Billboard','u_Billboard_Position','u_Billboard_Scale','u_Billboard_Rotation',
+  'alpha_Threshold','u_Texture','u_MatSpecularIntensity','u_Shininess','u_EnvColor','u_Light.diffuseColor','u_Light.ambientColor','u_Light.direction','u_PointLightCount'];
+ for(const n of names)U[n]=gl.getUniformLocation(prog,n);
+ U.pt=[];for(let i=0;i<8;i++){const b=`u_PointLights[${i}].`;U.pt.push({amb:gl.getUniformLocation(prog,b+'baseLight.ambientColor'),dif:gl.getUniformLocation(prog,b+'baseLight.diffuseColor'),
+  pos:gl.getUniformLocation(prog,b+'fragLightPos'),c:gl.getUniformLocation(prog,b+'atten.constant'),l:gl.getUniformLocation(prog,b+'atten.linear'),e:gl.getUniformLocation(prog,b+'atten.exp')})}
+}
+
+function texFromPixels(w,h,data,wrap=0){
+ const t=gl.createTexture();gl.bindTexture(gl.TEXTURE_2D,t);gl.pixelStorei(gl.UNPACK_ALIGNMENT,1);
+ gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,w,h,0,gl.RGBA,gl.UNSIGNED_BYTE,data);
+ gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.LINEAR);
+ const wm=(c,m)=>c?gl.CLAMP_TO_EDGE:m?gl.MIRRORED_REPEAT:gl.REPEAT;
+ gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,wm(wrap&1,wrap&8));gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,wm(wrap&2,wrap&16));return t}
+let WHITE;
+
+class CollisionTriangle{
+ constructor(type,a,b,c){this.type=type;this.v=[a,b,c];
+  let n=norm(cross(sub(c,a),sub(b,a)));this.n=len(n)===0?[0,1,0]:scl(n,-1);
+  this.c=scl(add(add(a,b),c),1/3);this.r=Math.max(...this.v.map(p=>len(sub(p,this.c))));
+  this.aabb=[[0,1,2].map(k=>Math.min(a[k],b[k],c[k])),[0,1,2].map(k=>Math.max(a[k],b[k],c[k]))]}
+ closestPoint(p){const[a,b,c]=this.v;let n=cross(sub(b,a),sub(c,a));const nl=len(n);if(nl<1e-30)return null;n=scl(n,1/nl);
+  const proj=sub(p,scl(n,dot(p,n)-dot(a,n)));const v0=sub(c,a),v1=sub(b,a),v2=sub(proj,a);
+  const d00=dot(v0,v0),d01=dot(v0,v1),d02=dot(v0,v2),d11=dot(v1,v1),d12=dot(v1,v2),den=d00*d11-d01*d01;if(Math.abs(den)<1e-30)return null;
+  const u=(d11*d02-d01*d12)/den,v=(d00*d12-d01*d02)/den;return(u>=0&&v>=0&&u+v<1)?proj:null}
+}
+function rayIntersectsTriangle(o,d,[v0,v1,v2]){const E=1e-7,ray=sub(d,o),e1=sub(v1,v0),e2=sub(v2,v0),h=cross(ray,e2),a=dot(e1,h);
+ if(a>-E&&a<E)return null;const f=1/a,s=sub(o,v0),u=f*dot(s,h);if(u<0||u>1)return null;const q=cross(s,e1),v=f*dot(ray,q);if(v<0||u+v>1)return null;
+ const t=f*dot(e2,q);if(t<E||t>1)return null;return lerp(o,d,t)}
+class CollisionNode{
+ constructor(mn,mx){this.aabb=[mn,mx];this.c=scl(add(mn,mx),.5);this.radius=len(sub(mx,this.c));this.triangles=[]}
+ fill(tris){const[a0,a1]=this.aabb;for(const t of tris){const[b0,b1]=t.aabb;if(a1[0]>=b0[0]&&b1[0]>=a0[0]&&a1[1]>=b0[1]&&b1[1]>=a0[1]&&a1[2]>=b0[2]&&b1[2]>=a0[2])this.triangles.push(t)}}
+ isObjectInNode(o,move){return len(sub(o.position,this.c))<=o.radius+move+this.radius}
+}
+class CollisionMesh{
+ constructor(tris,level){this.nodes=[];if(!tris.length)return;const mn=[...tris[0].v[0]],mx=[...tris[0].v[0]];
+  for(const t of tris)for(const p of t.v)for(let k=0;k<3;k++){mn[k]=Math.min(mn[k],p[k]);mx[k]=Math.max(mx[k],p[k])}
+  this.bbox=[mn,mx];const s=level+1,part=scl(sub(mx,mn),1/s);
+  for(let z=0;z<s;z++)for(let y=0;y<s;y++)for(let x=0;x<s;x++){const a=add(mn,[part[0]*x,part[1]*y,part[2]*z]);const n=new CollisionNode(a,add(a,part));n.fill(tris);if(n.triangles.length)this.nodes.push(n)}}
+}
+const Collision={
+ spheresCollide:(p1,p2,r1,r2)=>len(sub(p1,p2))<=r1+r2,
+ _test(tris,obj,traj,radius,surfaceOnly){const pos=obj.position,big=radius*1.01;
+  for(const t of tris){const mv=sub(traj,pos);if(len(sub(t.c,pos))>len(mv)+big+t.r)continue;const n=t.n;
+   if(surfaceOnly&&(n[1]<n[0]||n[1]<n[2]))continue;if(dot(mv,n)>=0)continue;
+   const tp=t.closestPoint(traj);if(tp&&len(sub(tp,traj))<=radius)return surfaceOnly?true:add(tp,scl(n,big));
+   const hit=rayIntersectsTriangle(pos,traj,t.v);if(!hit)continue;if(surfaceOnly){if(n[1]>=n[0]&&n[1]>=n[2])return true;continue}
+   return add(hit,scl(n,big))}
+  return surfaceOnly?false:null},
+ onSurface(scene,obj){const r=obj.radius,traj=sub(obj.position,[0,r,0]);
+  for(const i of scene.levelModelIndices){const c=scene.models[i]&&scene.models[i].collision;if(!c)continue;
+   for(const nd of c.nodes)if(nd.isObjectInNode(obj,r)&&Collision._test(nd.triangles,obj,traj,r,true))return true}return false},
+ collisionCheck(scene,obj,traj){const move=len(sub(traj,obj.position));
+  for(const i of scene.levelModelIndices){const c=scene.models[i]&&scene.models[i].collision;if(!c)continue;
+   for(const nd of c.nodes){if(!nd.isObjectInNode(obj,move))continue;
+    for(let it=0;it<8;it++){const nt=Collision._test(nd.triangles,obj,traj,obj.radius,false);if(!nt)break;traj=nt}}}
+  for(const o of scene.objects){if(o===obj||o.status===DEAD||o instanceof LightObject)continue;
+   if(Collision.spheresCollide(obj.position,o.position,obj.radius,o.radius)){obj.setNewPosition(traj);return o}}
+  obj.setNewPosition(traj);return null}
+};
+
+const STRIDE=14;
+class Model{
+ constructor(verts,indices,offsets,materials,collisionTris,boneCount=0){
+  this.vao=gl.createVertexArray();gl.bindVertexArray(this.vao);
+  const vb=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,vb);gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(verts),gl.STATIC_DRAW);
+  [[0,3,0],[1,2,3],[2,4,5],[3,3,9],[4,1,12],[5,1,13]].forEach(([l,n,o])=>{gl.enableVertexAttribArray(l);gl.vertexAttribPointer(l,n,gl.FLOAT,false,STRIDE*4,o*4)});
+  const eb=gl.createBuffer();gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,eb);gl.bufferData(gl.ELEMENT_ARRAY_BUFFER,new Uint32Array(indices),gl.STATIC_DRAW);
+  gl.bindVertexArray(null);
+  this.materials=materials;this.ranges=materials.map((m,i)=>({start:offsets[i]*4,count:(offsets[i+1]??indices.length)-offsets[i],mat:m}));
+  this.collision=collisionTris&&collisionTris.length>1?new CollisionMesh(collisionTris,2):null;
+  this.boneCount=boneCount;
+  this.env=[1,1,1,1];this.billboard=false;this.depthWrite=true;this.onTop=false;this.translation=[0,0,0];this.mscale=[1,1,1];this.rotation=[0,0,0];
+ }
+ cloneModel(){const c=Object.create(Model.prototype);Object.assign(c,this);c.env=[...this.env];c.translation=[...this.translation];c.mscale=[...this.mscale];c.rotation=[...this.rotation];return c}
+ draw(world){
+  gl.bindVertexArray(this.vao);
+  const n=Math.min(this.boneCount+1,MAX_MTX),arr=new Float32Array(16*n);for(let i=0;i<n;i++)arr.set(world,i*16);
+  gl.uniformMatrix4fv(U['mModels[0]'],false,arr);
+  gl.uniform1i(U.u_Billboard,this.billboard?1:0);
+  if(this.billboard){gl.uniform2f(U.u_Billboard_Scale,this.mscale[0],this.mscale[1]);gl.uniform3fv(U.u_Billboard_Position,this.translation);gl.uniform1f(U.u_Billboard_Rotation,this.rotation[0])}
+  gl.depthMask(this.depthWrite);gl.depthFunc(this.onTop?gl.ALWAYS:gl.LESS);
+  gl.uniform4fv(U.u_EnvColor,this.env);
+  for(const r of this.ranges){if(r.count<=0)continue;const m=r.mat;
+   gl.bindTexture(gl.TEXTURE_2D,m.tex||WHITE);
+   gl.uniform1i(U.sphereMapping,m.sphere?1:0);
+   if(m.cullMode===1)gl.disable(gl.CULL_FACE);else{gl.enable(gl.CULL_FACE);gl.cullFace(m.cullMode===2?gl.FRONT:gl.BACK)}
+   gl.uniform1f(U.u_TexScrollS,m.scroll[0]);gl.uniform1f(U.u_TexScrollT,m.scroll[1]);
+   gl.uniform3fv(U['u_Light.ambientColor'],m.amb);gl.uniform3fv(U['u_Light.diffuseColor'],m.dif);
+   gl.drawElements(gl.TRIANGLES,r.count,gl.UNSIGNED_INT,r.start)}}
+}
+
+// cullMode: Mat_CullFace 0x0D (0 back, 1 none, 2 front); default 0 = back-face, like Material.cullBackFace
+const newMaterial=name=>({name,tex:null,scroll:[0,0],sphere:false,amb:[.1,.1,.1],dif:[0,0,0],cullMode:0});
+function parseMesh32(buffer,scale){
+ const b=new Uint8Array(buffer),dv=new DataView(buffer);
+ const u16=o=>(b[o]<<8)|b[o+1],u32=o=>dv.getUint32(o,false),f32=o=>dv.getFloat32(o,true);
+ let attribs=STRIDE,vpp=3,bpp=4,boneCount=0;const verts=[],idx=[],mats=[],offs=[],cv=[],ct=[];let lastTex=null;
+ const curMat=()=>{if(!mats.length){offs.push(idx.length);mats.push(newMaterial('auto'))}return mats[mats.length-1]};
+ const col=(d,step)=>step===3?[b[d]/255,b[d+1]/255,b[d+2]/255]:[f32(d),f32(d+4),f32(d+8)];
+ let i=0;
+ while(i+4<=b.length){
+  const cmd=b[i],step=(b[i+1]<<16)|(b[i+2]<<8)|b[i+3];
+  const bytes=cmd===0?step*attribs*4:cmd===1?step*vpp*4:cmd===2?(step+1)*bpp:step;
+  i+=4;const d=i;
+  switch(cmd){
+   case 0x03:attribs=b[d];break;
+   case 0x05:bpp=b[d]+1;break;
+   case 0x00:for(let j=0;j<step;j++){for(let k=0;k<attribs;k++){let f=f32(d+(j*attribs+k)*4);if(k<3)f*=scale;verts.push(f)}for(let k=attribs;k<STRIDE;k++)verts.push(0)}break;
+   case 0x06:{offs.push(idx.length);let n='';for(let j=0;j<step;j++)n+=String.fromCharCode(b[d+j]);mats.push(newMaterial(n));lastTex=null;break}
+   case 0x07:lastTex={w:u16(d)+1,h:u16(d+2)+1,wrap:0};curMat().pendingTex=lastTex;break;
+   case 0x02:if(lastTex){lastTex.data=b.slice(d,d+bpp*lastTex.w*lastTex.h);lastTex.bpp=bpp}break;
+   case 0x08:if(lastTex)lastTex.wrap=b[d];break;
+   case 0x04:vpp=b[d]+1;break;
+   case 0x01:for(let j=0;j<step*vpp;j++)idx.push(u32(d+j*4));break;
+   case 0x09:curMat().amb=col(d,step);break;
+   case 0x0A:curMat().dif=col(d,step);break;
+   case 0x0D:curMat().cullMode=b[d];break;
+   case 0x0E:if(b[d]===1)curMat().sphere=true;break;
+   case 0x0F:curMat().scroll[0]=f32(d);break;
+   case 0x10:curMat().scroll[1]=f32(d);break;
+   case 0x13:for(let j=d;j<d+step;j+=12)cv.push([f32(j)*scale,f32(j+4)*scale,f32(j+8)*scale]);break;
+   case 0x14:for(let j=d;j<d+step;j+=14){const t=u16(j),a=cv[u32(j+2)],bb=cv[u32(j+6)],c=cv[u32(j+10)];if(a&&bb&&c)ct.push(new CollisionTriangle(t,a,bb,c))}break;
+   case 0x18:boneCount=u16(d);break;
+  }
+  if(cmd===0xFE)break;
+  i=d+bytes;
+ }
+ for(const m of mats){const t=m.pendingTex;if(t&&t.data&&t.bpp===4)m.tex=texFromPixels(t.w,t.h,t.data,m.sphere?3:t.wrap);delete m.pendingTex}
+ if(vpp!==3)warn('mesh32: only triangles supported (got '+vpp+' indices/polygon)');
+ if(!mats.length)curMat();
+ return new Model(verts,idx,offs,mats,ct,boneCount);
+}
+
+const STARTUP=0,LIVE=1,DEAD=2;let frameTimeRatio=1,time=0;
+class GameObject{
+ constructor(model,pos,rot,scale,radius){this.model=model;this.position=pos;this.rotation=rot;this.scale=scale;this._radius=radius;this.subObjects=[];this.velocity=[0,0,0];this.status=LIVE}
+ get radius(){return this._radius*this.scale}
+ setNewPosition(p){this.position=p}
+ matrix(parent){let m=M.mul(parent,M.T(this.position));if(this.scale!==1)m=M.mul(m,M.S(this.scale));
+  if(this.rotation)for(let k=0;k<3;k++)if(this.rotation[k])m=M.mul(m,M.R(this.rotation[k],[k===0,k===1,k===2].map(Number)));return m}
+ draw(parent){const m=this.matrix(parent);if(this.model)this.model.draw(m);for(const s of this.subObjects)if(s.status!==DEAD)s.draw(m)}
+ delete(){this.status=DEAD}
+}
+class LightObject extends GameObject{
+ constructor(pos,linear,exponent,constant){super(null,pos,null,1,0);this.linear=linear;this.exponent=exponent;this.constant=constant;this.amb=[.5,.5,.5];this.dif=[1,1,1];this.status=STARTUP}
+ draw(){}
+}
+class BehavObject extends GameObject{
+ constructor(model,pos,rot,scale,radius,behaviour){super(model,pos,rot,scale,radius);this.behaviour=Behaviours[behaviour];if(!this.behaviour)warn('Unknown behaviour: '+behaviour);this.status=STARTUP}
+ run(scene){if(this.status===DEAD)return;this.behaviour&&this.behaviour(this,scene);for(const s of this.subObjects)if(s instanceof BehavObject)s.run(scene);if(this.status===STARTUP)this.status=LIVE}
+}
+class PlayerObject extends GameObject{
+ constructor(model,pos,rot,scale,speed,radius){super(model,pos,rot,scale,radius);this.speed=speed;this.maxPathSize=1;this.ang=[0,1,0,0]}
+ moveForward(angleDeg,mag,camPos,scene){let traj;
+  if(mag<=0)traj=[...this.position];
+  else{const a=angleDeg*DEG;const f=norm([this.position[0]-camPos[0],0,this.position[2]-camPos[2]]);const right=[-f[2],0,f[0]];
+   const off=norm(add(scl(right,Math.cos(a)),scl(f,Math.sin(a))));traj=add(this.position,scl(off,mag));
+   const ax=cross([0,0,1],off);this.ang=[...ax,Math.acos(Math.max(-1,Math.min(1,off[2])))/DEG];if(!len(ax))this.ang=[0,1,0,off[2]<0?180:0]}
+  Behaviours.gravitate(scene,this);traj=add(traj,scl(this.velocity,frameTimeRatio));Collision.collisionCheck(scene,this,traj)}
+ setNewPosition(traj){const r=this.radius;
+  if(this.subObjects.length){const L=len(sub(traj,this.subObjects[this.subObjects.length-1].position));if(L<r){this.position=traj;return}
+   const steps=Math.max(1,Math.round(L/r));for(let i=0;i<=steps;i++)this.addToPath(lerp(this.position,traj,i/steps))}
+  else this.addToPath([...this.position]);this.position=traj}
+ addToPath(p){while(this.subObjects.length>this.maxPathSize)this.subObjects.shift();this.subObjects.push({position:p,ang:[...this.ang]})}
+ segMatrix(pos,ang){return M.mul(M.mul(M.T(pos),M.S(this.scale)),M.R(ang[3],ang.slice(0,3)))}
+ draw(){this.model.draw(this.segMatrix(this.position,this.ang));for(const s of this.subObjects)this.model.draw(this.segMatrix(s.position,s.ang))}
+}
+
+const Behaviours={
+ gravitate(scene,o){if(Collision.onSurface(scene,o)&&o.velocity[1]<=0){o.velocity[1]=0;return}o.velocity[1]=Math.max(o.velocity[1]-.01*frameTimeRatio,-.2)},
+ Collectible(o,scene){o.rotation[1]+=4*frameTimeRatio;const p=scene.player;if(!p)return;
+  let np=add(o.position,scl(norm(sub(o.position,p.position)),.02*frameTimeRatio));np=sub(np,[0,.02*frameTimeRatio,0]);
+  const hit=Collision.collisionCheck(scene,o,np);
+  if(hit instanceof PlayerObject){p.maxPathSize++;const sm=scene.models[4];if(sm)scene.addObject(new BehavObject(sm,[...o.position],[0,0,0],.4,0,'Sparkles'));o.delete()}},
+ Sparkles(o,scene){
+  if(o.status===STARTUP){o.model=o.model.cloneModel();const m=o.model;m.billboard=true;m.onTop=true;m.env=[1,1,1,1];
+   o.subObjects.push(new LightObject(o.position,.5,.1,.5));
+   for(const off of[[0,0,.1],[0,0,-.1],[.1,0,0],[-.1,0,0],[0,.1,0]])o.subObjects.push(new GameObject(o.model,off,null,1,0));}
+  const m=o.model;m.mscale=[o.scale,o.scale,o.scale];m.rotation[0]=-time/12;
+  if(o.status===STARTUP)return;
+  m.env[3]-=.01*frameTimeRatio;
+  for(const s of o.subObjects){if(s instanceof LightObject){s.exponent+=.07*frameTimeRatio;s.linear+=.07*frameTimeRatio;s.constant+=.07*frameTimeRatio;s.status=LIVE;if(s.exponent>=10)s.delete();continue}
+   s.position=add(s.position,scl(norm(s.position),.05*frameTimeRatio))}
+  if(m.env[3]<1e-4)o.delete()},
+ PlayerPosPointLight(o,scene){if(o.status===STARTUP){const l=new LightObject(scene.player.position,.7,.5,.5);l.amb=[0,0,0];l.dif=[1,1,1];o.subObjects.push(l)}
+  o.subObjects[0].position=scene.player.position},
+ FlagAnimated(){},AnimatedModel(){}
+};
+
+class Camera{constructor(){this.position=[0,0,0];this.rotation=[0,0];this.sens=.005;this.dist=3}
+ follow(p){const r=this.rotation,d=[Math.cos(r[0])*Math.cos(r[1]),Math.sin(r[1]),Math.sin(r[0])*Math.cos(r[1])];
+  this.position=add(p,scl(d,-this.dist));return M.lookAt(this.position,p,[0,1,0])}
+ update(dx,dy){this.rotation[0]+=dx*this.sens;this.rotation[1]=Math.max(-1.56,Math.min(1.56,this.rotation[1]-dy*this.sens))}}
+
+const assets={};
+async function getAsset(path){const key=path.split('/').pop();if(key in assets)return assets[key];
+ try{const r=await fetch(path);assets[key]=r.ok?await r.arrayBuffer():null}catch(e){assets[key]=null}return assets[key]}
+class Scene{
+ static async create(lines){const s=new Scene();s.models=[];s.objects=[];s.pending=[];s.levelModelIndices=[];s.bg=null;s.player=null;s.cam=new Camera();const missing=[];
+  for(const raw of lines){const l=raw.trim().split(/\s+/),F=k=>parseFloat(l[k]);
+   switch(l[0]){
+    case'BG_model':s.bg=+l[1];if(s.models[s.bg])s.models[s.bg].depthWrite=false;break;
+    case'level_model':s.levelModelIndices.push(+l[1]);break;
+    case'mesh32':{const buf=await getAsset(l[1]);if(!buf){missing.push(l[1].split('/').pop());s.models.push(null)}else s.models.push(parseMesh32(buf,F(2)));break}
+    case'object':case'behavObject':{const m=s.models[+l[1]]||null,pos=[F(2),F(3),F(4)],rot=[F(5),F(6),F(7)];
+     s.objects.push(l.length>10?new BehavObject(m,pos,rot,F(8),F(9),l[10]):new GameObject(m,pos,rot,F(8),F(9)));break}
+    case'player':s.player=new PlayerObject(s.models[+l[1]],[F(2),F(3),F(4)],[F(5),F(6),F(7)],F(8),.07,.3);s.objects.push(s.player);break;
+    case'model_grid':warn('model_grid not ported yet');break;
+   }}
+  if(missing.length)warn('Missing (skipped): '+missing.join(', '));
+  for(const o of s.objects)if(o instanceof BehavObject)o.run(s);return s}
+ addObject(o){this.pending.push(o)}
+ update(){this.objects.push(...this.pending);this.pending=[];for(const o of this.objects)if(o instanceof BehavObject)o.run(this);this.objects=this.objects.filter(o=>o.status!==DEAD)}
+ lights(){const out=[];const walk=o=>{if(o instanceof LightObject&&o.status!==DEAD)out.push(o);if(!(o instanceof PlayerObject))for(const s of o.subObjects)walk(s)};this.objects.forEach(walk);return out.slice(0,8)}
+}
+let scene=null,sceneText=null;
+
+const input={angle:0,mag:0,keys:{}};let lastTap=0,drag=null;
+const jump=()=>{if(scene&&scene.player)scene.player.velocity[1]=.2};
+canvas.addEventListener('pointerdown',e=>{const t=performance.now();if(t-lastTap<250)jump();lastTap=t;drag={x:e.clientX,y:e.clientY,id:e.pointerId};canvas.setPointerCapture(e.pointerId)});
+canvas.addEventListener('pointermove',e=>{if(!drag||e.pointerId!==drag.id)return;scene&&scene.cam.update(e.clientX-drag.x,e.clientY-drag.y);drag.x=e.clientX;drag.y=e.clientY});
+canvas.addEventListener('pointerup',()=>drag=null);
+const joy=document.getElementById('joy'),knob=document.getElementById('knob');let joyId=null;
+const joyMove=e=>{const r=joy.getBoundingClientRect(),dx=e.clientX-(r.left+70),dy=e.clientY-(r.top+70),d=Math.min(Math.hypot(dx,dy),70),a=Math.atan2(-dy,dx);
+ knob.style.transform=`translate(${Math.cos(a)*d}px,${-Math.sin(a)*d}px)`;input.angle=(a/DEG+360)%360;input.mag=(d/70*100)/500};
+joy.addEventListener('pointerdown',e=>{joyId=e.pointerId;joy.setPointerCapture(joyId);joyMove(e)});
+joy.addEventListener('pointermove',e=>{if(e.pointerId===joyId)joyMove(e)});
+joy.addEventListener('pointerup',()=>{joyId=null;input.mag=0;knob.style.transform=''});
+document.getElementById('jump').addEventListener('pointerdown',jump);
+addEventListener('keydown',e=>{input.keys[e.code]=true;if(e.code==='Space'){jump();e.preventDefault()}});
+addEventListener('keyup',e=>input.keys[e.code]=false);
+function keyStick(){const k=input.keys,x=(k.KeyD||k.ArrowRight?1:0)-(k.KeyA||k.ArrowLeft?1:0),y=(k.KeyW||k.ArrowUp?1:0)-(k.KeyS||k.ArrowDown?1:0);
+ return(x||y)?{angle:Math.atan2(y,x)/DEG,mag:.2}:null}
+
+const fileInput=document.getElementById('files');document.getElementById('load').onclick=()=>fileInput.click();
+fileInput.onchange=async()=>{let txt=null;
+ for(const f of fileInput.files){if(/\.mesh32$/i.test(f.name))assets[f.name]=await f.arrayBuffer();else txt=await f.text()}
+ if(txt)sceneText=txt;errBox.textContent='';
+ try{scene=await Scene.create(sceneText.split(/\r?\n/))}catch(e){warn(e.message)}};
+
+let last=performance.now();
+function resize(){const d=Math.min(devicePixelRatio,2),w=innerWidth*d|0,h=innerHeight*d|0;if(canvas.width!==w||canvas.height!==h){canvas.width=w;canvas.height=h}gl.viewport(0,0,w,h);return w/h}
+function frame(now){requestAnimationFrame(frame);frameTimeRatio=Math.min((now-last)/16.6667,4);last=now;time+=frameTimeRatio;if(!scene)return;
+ const asp=resize();gl.clearColor(0,0,0,1);gl.depthMask(true);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
+ const view=scene.player?scene.cam.follow(scene.player.position):M.lookAt([0,5,10],[0,0,0],[0,1,0]);
+ gl.uniformMatrix4fv(U.mProj,false,M.persp(45,asp,.3,200));gl.uniformMatrix4fv(U.mView,false,view);
+ gl.uniform1i(U.u_Texture,0);gl.activeTexture(gl.TEXTURE0);gl.uniform3f(U['u_Light.direction'],0,-1,0);
+ gl.uniform1f(U.u_MatSpecularIntensity,0);gl.uniform1f(U.u_Shininess,0);gl.uniform1f(U.u_Time,time);gl.uniform1f(U.alpha_Threshold,0);
+ scene.update();
+ const L=scene.lights();gl.uniform1i(U.u_PointLightCount,L.length);
+ L.forEach((l,i)=>{const u=U.pt[i];gl.uniform3fv(u.amb,l.amb);gl.uniform3fv(u.dif,l.dif);gl.uniform3fv(u.pos,l.position);gl.uniform1f(u.c,l.constant);gl.uniform1f(u.l,l.linear);gl.uniform1f(u.e,l.exponent)});
+ if(scene.bg!=null&&scene.models[scene.bg])scene.models[scene.bg].draw(M.T(scene.cam.position));
+ for(const i of scene.levelModelIndices)if(scene.models[i])scene.models[i].draw(M.id());
+ for(const o of scene.objects)o.draw(M.id());
+ if(scene.player){const k=keyStick(),a=k?k.angle:input.angle,m=k?k.mag:input.mag;scene.player.moveForward(a,m*frameTimeRatio,scene.cam.position,scene);
+  document.getElementById('len').textContent=scene.player.maxPathSize}
+}
+
+(async()=>{
+ try{
+  const [vs,fs,sc]=await Promise.all(['shaders/shader.vert','shaders/shader.frag','scenes/scene0.scene'].map(p=>fetch(p).then(r=>{if(!r.ok)throw new Error('Could not load '+p);return r.text()})));
+  prog=buildProgram(vs,fs);gl.useProgram(prog);initUniforms();
+  WHITE=texFromPixels(1,1,new Uint8Array([255,255,255,255]));
+  gl.enable(gl.DEPTH_TEST);gl.enable(gl.CULL_FACE);gl.enable(gl.BLEND);gl.blendFunc(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA);
+  sceneText=sc;scene=await Scene.create(sc.split(/\r?\n/));window.__ready=true;
+ }catch(e){warn(e.message);console.error(e)}
+ requestAnimationFrame(frame);
+})();
+</script></body></html>
